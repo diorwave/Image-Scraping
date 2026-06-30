@@ -1,0 +1,173 @@
+// Road Sign Image Collector — data model
+// Human-in-the-loop pipeline:
+// search -> preview -> manual approval -> detection -> box approval
+//        -> OpenAI validation -> final approval -> processing -> export
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum SourceProvider {
+  openverse
+  serpapi
+}
+
+enum Country {
+  US
+  UK
+  BOTH
+}
+
+enum SearchJobStatus {
+  pending
+  running
+  completed
+  failed
+}
+
+// Overall pipeline status for an image.
+enum ImageStatus {
+  found
+  manually_approved
+  rejected
+  detection_pending
+  detection_processing
+  detection_ready
+  detection_failed
+  bbox_approved
+  bbox_rejected
+  ai_pending
+  ai_processing
+  ai_accepted
+  ai_rejected
+  final_approved
+  processing
+  processed
+  failed
+}
+
+enum DetectionStatus {
+  none
+  pending
+  processing
+  ready
+  failed
+}
+
+enum AiStatus {
+  none
+  pending
+  processing
+  accepted
+  rejected
+  failed
+}
+
+enum Similarity {
+  none
+  low
+  medium
+  high
+}
+
+enum ExportStatus {
+  pending
+  processing
+  ready
+  failed
+}
+
+model SearchJob {
+  id             String          @id @default(cuid())
+  query          String
+  country        Country         @default(BOTH)
+  targetCount    Int             @default(20)
+  status         SearchJobStatus @default(pending)
+  totalFound     Int             @default(0)
+  openverseCount Int             @default(0)
+  serpApiCount   Int             @default(0)
+  error          String?
+  createdAt      DateTime        @default(now())
+  updatedAt      DateTime        @updatedAt
+
+  images Image[]
+}
+
+model Image {
+  id           String         @id @default(cuid())
+  searchJobId  String
+  searchJob    SearchJob      @relation(fields: [searchJobId], references: [id], onDelete: Cascade)
+
+  // Provenance
+  sourceProvider SourceProvider
+  sourceUrl      String // page the image was found on
+  imageUrl       String // direct/original image URL
+  sourceLicense  String?
+  sourceCreator  String?
+
+  // Local files
+  thumbnailPath String?
+  originalPath  String?
+  croppedPath   String?
+  processedPath String?
+
+  // Original image dimensions (needed to scale the bbox overlay)
+  width     Int?
+  height    Int?
+  imageHash String? // dedup hash of imageUrl/content
+
+  // Pipeline state
+  status         ImageStatus     @default(found)
+  manualApproved Boolean         @default(false)
+
+  // Detection / bounding box
+  detectionStatus    DetectionStatus @default(none)
+  bboxX              Int?
+  bboxY              Int?
+  bboxWidth          Int?
+  bboxHeight         Int?
+  bboxConfidence     Float?
+  bboxApproved       Boolean         @default(false)
+  bboxRejectedReason String?
+
+  // AI validation
+  aiStatus          AiStatus   @default(none)
+  aiAnalyzed        Boolean    @default(false)
+  aiApproved        Boolean    @default(false)
+  aiBoxContainsSign Boolean?
+  aiReason          String?
+  detectedText      String?
+  similarity        Similarity @default(none)
+  aiRaw             Json?
+
+  // Final state
+  finalApproved  Boolean @default(false)
+  processed      Boolean @default(false)
+  rejectedReason String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([searchJobId, imageUrl])
+  @@index([status])
+  @@index([detectionStatus])
+  @@index([aiStatus])
+  @@index([imageHash])
+}
+
+model Export {
+  id         String       @id @default(cuid())
+  status     ExportStatus @default(pending)
+  zipPath    String?
+  imageCount Int          @default(0)
+  kind       String       @default("selected") // selected | final_approved | processed
+  imageIds   Json? // ids requested for this export
+  error      String?
+  createdAt  DateTime     @default(now())
+  updatedAt  DateTime     @updatedAt
+}
